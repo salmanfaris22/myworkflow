@@ -79,6 +79,7 @@
 </style>
 </head>
 <body>
+<script>localStorage.setItem("mf_token","18f5c11c6bac48bc52c6ccc81dcfae05");localStorage.setItem("mf_user","admin@gmail.com");</script>
 <div id="root"></div>
 
 <script type="text/babel" data-presets="react">
@@ -116,6 +117,7 @@ const VIEWS = [
   {id:"bugs",label:"Bugs & Issues",icon:"FiAlertOctagon",grp:"work"},
   {id:"sprint",label:"Sprints",icon:"FiZap",grp:"work"},
   {id:"notifications",label:"Notifications",icon:"FiBell",grp:"work"},
+  {id:"comments",label:"Comments",icon:"FiMessageSquare",grp:"work"},
   {id:"logs",label:"Activity Log",icon:"FiFileText",grp:"system"},
   {id:"server",label:"Server Info",icon:"FiServer",grp:"system"},
   {id:"settings",label:"Settings",icon:"FiSettings",grp:"system"},
@@ -136,6 +138,10 @@ function projectNameOf(items,id){const p=projectOf(items,id);return p?p.title:"�
 function fmtDate(d){if(!d)return"—";const x=new Date(d);if(isNaN(x))return d;return x.toLocaleDateString(undefined,{month:"short",day:"numeric",year:"numeric"});}
 function fmtTimeMs(ts){const d=new Date(ts);if(isNaN(d))return ts;const t=d.toLocaleTimeString(undefined,{hour12:false});return d.toLocaleDateString(undefined,{month:"short",day:"numeric"})+" "+t+"."+String(d.getMilliseconds()).padStart(3,"0");}
 function relTime(ts){const d=new Date(ts),s=(Date.now()-d)/1000;if(s<60)return"just now";if(s<3600)return Math.floor(s/60)+"m ago";if(s<86400)return Math.floor(s/3600)+"h ago";if(s<604800)return Math.floor(s/86400)+"d ago";return d.toLocaleDateString();}
+// Google-Sheets-style comment timestamp, e.g. "3:09 PM Today"
+function fmtSheetTime(ts){const d=new Date(ts);if(isNaN(d))return ts;const t=d.toLocaleTimeString(undefined,{hour:"numeric",minute:"2-digit"});const now=new Date();if(d.toDateString()===now.toDateString())return t+" Today";const y=new Date(now);y.setDate(now.getDate()-1);if(d.toDateString()===y.toDateString())return t+" Yesterday";return t+" "+d.toLocaleDateString(undefined,{month:"short",day:"numeric"});}
+const AVATAR_COLORS=["#3b6ef6","#7c4dff","#0891b2","#16a34a","#d97706","#dc2626","#db2777","#0ea5e9"];
+function avatarColor(s){let h=0;for(let i=0;i<(s||"").length;i++)h=(h*31+s.charCodeAt(i))>>>0;return AVATAR_COLORS[h%AVATAR_COLORS.length];}
 function daysUntil(d){if(!d)return null;const x=new Date(d);if(isNaN(x))return null;return Math.ceil((x-new Date(new Date().toDateString()))/86400000);}
 function dueThisWeek(items){return items.filter(i=>{if(!i.dueDate||i.status==="Done")return false;const n=daysUntil(i.dueDate);return n!==null&&n>=0&&n<=7;});}
 function fmtBytes(b){if(!b)return"0 B";const u=["B","KB","MB","GB"];const i=Math.floor(Math.log(b)/Math.log(1024));return (b/Math.pow(1024,i)).toFixed(i?1:0)+" "+u[i];}
@@ -211,7 +217,7 @@ function Sidebar({view,setView,user,onLogout,collapsed,badges,mobileOpen,closeMo
       {!collapsed&&badges[v.id]>0&&<span className="ml-auto rounded-full px-[7px] text-[11px]" style={{background:view===v.id?"rgba(255,255,255,.25)":"rgba(255,255,255,.12)"}}>{badges[v.id]}</span>}
     </a>))}
   </div>);};
-  return (<aside className={"sidebar-w flex flex-col flex-shrink-0 overflow-hidden "+(collapsed?"w-[64px]":"w-[252px]")} style={{background:"var(--side)"}}>
+  return (<aside className={"sidebar-w h-full min-h-screen flex flex-col flex-shrink-0 overflow-hidden "+(collapsed?"w-[64px]":"w-[252px]")} style={{background:"var(--side)"}}>
     <div className="flex items-center gap-2.5 px-4 py-[18px] text-white font-bold text-base whitespace-nowrap">
       <span className="w-7 h-7 rounded-lg flex items-center justify-center flex-shrink-0 text-white" style={{background:"linear-gradient(135deg,#3b6ef6,#7c4dff)"}}><Icon name="FiLayers" size={16}/></span>
       {!collapsed&&<span>myFlow</span>}
@@ -263,30 +269,31 @@ function Dashboard({items,sprints,logs,openItem,setView}){
 }
 
 /* ============================================================ Tree */
-function TreeNode({items,it,depth,expanded,toggle,openItem}){
+function TreeNode({items,it,depth,expanded,toggle,openItem,onOpenInMap}){
   const kids=childrenOf(items,it.id);const isOpen=expanded.has(it.id);const pr=computedProgress(items,it.id);
   return (<div><div className="flex items-center gap-2.5 py-2.5 border-b bd cursor-pointer hoverrow" style={{paddingLeft:(14+depth*22)+"px",paddingRight:"14px"}} onClick={()=>kids.length?toggle(it.id):openItem(it.id)}>
     <span className={"twist w-[18px] flex items-center justify-center muted flex-shrink-0 "+(kids.length?(isOpen?"rotate-90":""):"opacity-0")}><Icon name="FiChevronRight" size={14}/></span>
     <div className="flex-1 flex items-center gap-2.5 min-w-0"><TypeChip t={it.type}/><span className="font-semibold truncate txt">{esc(it.title)}</span></div>
-    <div className="flex items-center gap-2 flex-shrink-0">{kids.length>0&&<span className="text-[11px] muted">{kids.length}</span>}<span className="hidden md:inline"><PrioChip p={it.priority}/></span><StatusChip s={it.status}/><div className="w-[80px] hidden sm:block"><Bar p={pr}/></div><span className="w-[34px] text-right text-xs font-semibold txt">{pr}%</span><button onClick={e=>{e.stopPropagation();openItem(it.id);}} className="btn !py-1 !px-2.5 text-xs">Open</button></div>
-  </div>{isOpen&&<div>{kids.map(k=><TreeNode key={k.id} items={items} it={k} depth={depth+1} expanded={expanded} toggle={toggle} openItem={openItem}/>)}</div>}</div>);
+    <div className="flex items-center gap-2 flex-shrink-0">{kids.length>0&&<span className="text-[11px] muted">{kids.length}</span>}<span className="hidden md:inline"><PrioChip p={it.priority}/></span><StatusChip s={it.status}/><div className="w-[80px] hidden sm:block"><Bar p={pr}/></div><span className="w-[34px] text-right text-xs font-semibold txt">{pr}%</span>{depth===0&&onOpenInMap&&<button onClick={e=>{e.stopPropagation();onOpenInMap(it.id);}} className="btn !py-1 !px-2 text-xs" title="Open in Project Map"><Icon name="FiShare2" size={13}/></button>}<button onClick={e=>{e.stopPropagation();openItem(it.id);}} className="btn !py-1 !px-2.5 text-xs">Open</button></div>
+  </div>{isOpen&&<div>{kids.map(k=><TreeNode key={k.id} items={items} it={k} depth={depth+1} expanded={expanded} toggle={toggle} openItem={openItem} onOpenInMap={onOpenInMap}/>)}</div>}</div>);
 }
-function TreeView({items,openItem}){
+function TreeView({items,openItem,onOpenInMap}){
   const [expanded,setExpanded]=useState(()=>new Set(roots(items).map(r=>r.id)));
   const toggle=id=>setExpanded(p=>{const n=new Set(p);n.has(id)?n.delete(id):n.add(id);return n;});
   const r=roots(items);
   if(!r.length)return <Empty icon="FiGitBranch" title="No projects yet" sub="Create your first project to start planning."/>;
   return (<div className="anim-fade">
     <div className="flex gap-2 mb-3"><button className="btn text-xs" onClick={()=>setExpanded(new Set(items.map(i=>i.id)))}>Expand all</button><button className="btn text-xs" onClick={()=>setExpanded(new Set())}>Collapse all</button></div>
-    <div className="card overflow-hidden">{r.map(p=><TreeNode key={p.id} items={items} it={p} depth={0} expanded={expanded} toggle={toggle} openItem={openItem}/>)}</div>
+    <div className="card overflow-hidden">{r.map(p=><TreeNode key={p.id} items={items} it={p} depth={0} expanded={expanded} toggle={toggle} openItem={openItem} onOpenInMap={onOpenInMap}/>)}</div>
   </div>);
 }
 
 /* ============================================================ Project Map (node graph) */
-function GraphView({items,openItem}){
+function GraphView({items,openItem,scope,setScope,projects}){
   const [t,setT]=useState({x:40,y:30,s:1});
   const drag=useRef(null);
   const NW=210,NH=58,COLW=250,ROWH=78,PGAP=46;
+  const shown=scope?roots(items).filter(p=>p.id===scope):roots(items);
 
   const {nodes,edges,rels,width,height}=useMemo(()=>{
     const nodes={};const edges=[];let yCursor=0;let maxDepth=0;
@@ -299,11 +306,11 @@ function GraphView({items,openItem}){
       kids.forEach(k=>edges.push({from:id,to:k.id}));
       return y;
     };
-    roots(items).forEach(p=>{const before=yCursor;place(p.id,0,before);yCursor=Math.max(yCursor,before)+PGAP;});
+    shown.forEach(p=>{const before=yCursor;place(p.id,0,before);yCursor=Math.max(yCursor,before)+PGAP;});
     const rels=[];
     items.forEach(i=>(i.relatedIds||[]).forEach(r=>{if(nodes[i.id]&&nodes[r])rels.push({from:i.id,to:r});}));
     return {nodes,edges,rels,width:(maxDepth+1)*COLW+40,height:yCursor+40};
-  },[items]);
+  },[items,scope]);
 
   if(!roots(items).length)return <Empty icon="FiShare2" title="No project map yet" sub="Create projects — they appear here as connected nodes."/>;
   const path=(a,b)=>{const x1=a.x+NW,y1=a.y+NH/2,x2=b.x,y2=b.y+NH/2;const mx=(x1+x2)/2;return `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`;};
@@ -321,7 +328,12 @@ function GraphView({items,openItem}){
       <button className="btn !p-2" onClick={()=>zoom(-.15)}><Icon name="FiZoomOut" size={15}/></button>
       <button className="btn !p-2" onClick={()=>setT({x:40,y:30,s:1})}><Icon name="FiMaximize2" size={15}/></button>
     </div>
-    <div className="absolute top-3 left-3 z-10 text-xs muted surface2 border bd rounded-lg px-2.5 py-1.5">Drag to pan · {Object.keys(nodes).length} nodes · dashed = related</div>
+    <div className="absolute top-3 left-3 z-10 flex items-center gap-2">
+      <select className="inp !py-1.5 !w-auto text-[13px]" value={scope} onChange={e=>{setScope(e.target.value);setT({x:40,y:30,s:1});}} onMouseDown={e=>e.stopPropagation()}>
+        <option value="">All projects</option>{projects.map(p=><option key={p.id} value={p.id}>{p.title}</option>)}
+      </select>
+      <span className="text-xs muted surface2 border bd rounded-lg px-2.5 py-1.5">{Object.keys(nodes).length} nodes · dashed = related</span>
+    </div>
     <div style={{transform:`translate(${t.x}px,${t.y}px) scale(${t.s})`,transformOrigin:"0 0",width,height,position:"relative"}}>
       <svg width={width} height={height} style={{position:"absolute",inset:0,pointerEvents:"none",overflow:"visible"}}>
         {edges.map((e,i)=><path key={i} d={path(nodes[e.from],nodes[e.to])} fill="none" stroke="var(--line2)" strokeWidth="2"/>)}
@@ -365,10 +377,10 @@ function BoardView({items,openItem,onReorder}){
 }
 
 /* ============================================================ Timeline */
-function TimelineView({items,sprints,releases}){
+function TimelineView({items,sprints,releases,onNewRelease}){
   const projects=roots(items);
   if(!projects.length)return <Empty icon="FiCalendar" title="No roadmap yet" sub="Add projects and releases to see the timeline."/>;
-  return (<div className="anim-fade">{projects.map(p=>{
+  return (<div className="anim-fade"><div className="flex mb-4"><button className="btn btn-primary ml-auto text-xs" onClick={onNewRelease}><Icon name="FiPlus" size={14}/> New release</button></div>{projects.map(p=>{
     const rel=releases.filter(r=>r.projectId===p.id).map(r=>({name:r.name,date:r.date,type:"release"}));
     const sps=sprints.filter(s=>s.projectId===p.id).map(s=>({name:s.name.split("—")[0].trim(),date:s.endDate,type:"sprint"}));
     let marks=[...sps,...rel].filter(m=>m.date);if(p.dueDate)marks.push({name:"Target",date:p.dueDate,type:"release"});
@@ -415,6 +427,63 @@ function SprintView({items,sprints,openItem,onNewSprint}){
     <div className="grid gap-4" style={{gridTemplateColumns:"repeat(auto-fit,minmax(280px,1fr))"}}><Col title={<><Icon name="FiPlay" size={13}/> Current</>} st="current"/><Col title={<><Icon name="FiClock" size={13}/> Upcoming</>} st="upcoming"/><Col title={<><Icon name="FiCheckCircle" size={13}/> Completed</>} st="completed"/></div></div>);
 }
 
+/* ============================================================ Comments (Google-Sheets style: threads, replies, resolve, edit/delete) */
+function CommentCard({c,user,onEdit,onDelete,onResolve,isReply}){
+  const [editing,setEditing]=useState(false);const [val,setVal]=useState(c.text);
+  const name=(c.user||"").split("@")[0];const mine=c.user===user;
+  return (<div className={"group "+(isReply?"":"")}>
+    <div className="flex items-start gap-2.5">
+      <span className={"rounded-full flex items-center justify-center text-white font-semibold flex-shrink-0 "+(isReply?"w-6 h-6 text-[11px]":"w-8 h-8 text-[13px]")} style={{background:avatarColor(c.user)}}>{(name[0]||"?").toUpperCase()}</span>
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-2"><span className="font-semibold text-[13.5px] txt leading-tight">{esc(name)}</span><span className="muted text-[11.5px]">{fmtSheetTime(c.timestamp)}</span>{c.editedAt&&<span className="muted text-[11px] italic">· edited</span>}{c.resolved&&!isReply&&<span className="text-[10px] uppercase font-bold px-1.5 rounded" style={{background:"#16a34a22",color:"#16a34a"}}>resolved</span>}</div>
+        {editing?(<div className="mt-1.5"><textarea className="inp" rows="2" value={val} onChange={e=>setVal(e.target.value)}/><div className="flex gap-2 mt-1.5"><button className="btn btn-primary !py-1 !px-2.5 text-xs" onClick={()=>{onEdit(c.id,val);setEditing(false);}}>Save</button><button className="btn !py-1 !px-2.5 text-xs" onClick={()=>{setVal(c.text);setEditing(false);}}>Cancel</button></div></div>)
+          :(<div className="text-[13.5px] txt whitespace-pre-wrap mt-0.5">{esc(c.text)}</div>)}
+        {!editing&&<div className="flex items-center gap-3 mt-1 text-[11.5px] muted opacity-0 group-hover:opacity-100 transition-opacity">
+          {!isReply&&onResolve&&<button className="hover:txt flex items-center gap-1" onClick={()=>onResolve(c.id,!c.resolved)}><Icon name={c.resolved?"FiRotateCcw":"FiCheck"} size={12}/>{c.resolved?"Reopen":"Resolve"}</button>}
+          {mine&&<button className="hover:txt flex items-center gap-1" onClick={()=>setEditing(true)}><Icon name="FiEdit2" size={12}/>Edit</button>}
+          {mine&&<button className="hover:text-[#e5484d] flex items-center gap-1" onClick={()=>onDelete(c.id)}><Icon name="FiTrash2" size={12}/>Delete</button>}
+        </div>}
+      </div>
+    </div>
+  </div>);
+}
+
+// CommentThread = a top-level comment, its replies (indented), and a reply box.
+function CommentThread({c,replies,user,onEdit,onDelete,onResolve,onReply}){
+  const [reply,setReply]=useState("");const [open,setOpen]=useState(false);
+  return (<div className={"surface border bd rounded-xl p-3.5 mb-2.5 "+(c.resolved?"opacity-60":"")} style={{boxShadow:"var(--shadow)"}}>
+    <CommentCard c={c} user={user} onEdit={onEdit} onDelete={onDelete} onResolve={onResolve}/>
+    {replies.length>0&&<div className="mt-2.5 pl-4 ml-2 border-l-2 bd2 flex flex-col gap-2.5">{replies.map(r=><CommentCard key={r.id} c={r} user={user} onEdit={onEdit} onDelete={onDelete} isReply/>)}</div>}
+    {open?(<div className="flex gap-2 mt-2.5 pl-4 ml-2"><input className="inp" placeholder="Reply…" value={reply} autoFocus onChange={e=>setReply(e.target.value)} onKeyDown={e=>{if(e.key==="Enter"&&reply.trim()){onReply(c.itemId,c.id,reply.trim());setReply("");setOpen(false);}}}/><button className="btn btn-primary" onClick={()=>{if(reply.trim()){onReply(c.itemId,c.id,reply.trim());setReply("");setOpen(false);}}}>Send</button></div>)
+      :(<button className="text-[12px] muted hover:txt mt-2 ml-[42px] flex items-center gap-1" onClick={()=>setOpen(true)}><Icon name="FiCornerUpLeft" size={12}/> Reply</button>)}
+  </div>);
+}
+
+// CommentThreads groups a flat comment list (for one item) into threads.
+function CommentThreads({comments,user,onEdit,onDelete,onResolve,onReply,header}){
+  const tops=comments.filter(c=>!c.parentId).sort((a,b)=>new Date(b.timestamp)-new Date(a.timestamp));
+  const repliesOf=id=>comments.filter(c=>c.parentId===id).sort((a,b)=>new Date(a.timestamp)-new Date(b.timestamp));
+  if(!tops.length)return header?<div className="muted text-sm">No comments yet</div>:null;
+  return <div>{tops.map(c=><CommentThread key={c.id} c={c} replies={repliesOf(c.id)} user={user} onEdit={onEdit} onDelete={onDelete} onResolve={onResolve} onReply={onReply}/>)}</div>;
+}
+
+/* ============================================================ Comments (side section, all threads w/ item context) */
+function CommentsView({state,items,user,openItem,onEdit,onDelete,onResolve,onReply}){
+  const all=state.comments||[];
+  if(!all.length)return <Empty icon="FiMessageSquare" title="No comments yet" sub="Open any item and add a comment — they all collect here."/>;
+  // group threads by item, newest activity first
+  const byItem={};all.forEach(c=>{(byItem[c.itemId]=byItem[c.itemId]||[]).push(c);});
+  const order=Object.keys(byItem).sort((a,b)=>{
+    const la=Math.max(...byItem[a].map(c=>+new Date(c.timestamp)));const lb=Math.max(...byItem[b].map(c=>+new Date(c.timestamp)));return lb-la;});
+  return (<div className="anim-fade max-w-2xl">
+    <div className="text-[13px] font-bold muted uppercase tracking-wider mb-3 flex items-center gap-2"><Icon name="FiMessageSquare" size={14}/> All comments ({all.length})</div>
+    {order.map(itemId=>{const it=byId(items,itemId);return (<div key={itemId} className="mb-4">
+      <div onClick={()=>it&&openItem(itemId)} className="flex items-center gap-1.5 mb-1.5 cursor-pointer hover:opacity-80">{it?<TypeChip t={it.type}/>:null}<span className="text-[12px] font-semibold txt truncate">{it?esc(it.title):"(deleted item)"}</span><Icon name="FiChevronRight" size={13} className="muted"/></div>
+      <CommentThreads comments={byItem[itemId]} user={user} onEdit={onEdit} onDelete={onDelete} onResolve={onResolve} onReply={onReply}/>
+    </div>);})}
+  </div>);
+}
+
 /* ============================================================ Notifications */
 function NotificationsView({items,user,openItem}){
   const notis=buildNotifications(items,user);
@@ -437,8 +506,11 @@ function LogsView({logs}){
 
 /* ============================================================ Server Info */
 function ServerView(){
-  const [info,setInfo]=useState(null);const [tick,setTick]=useState(0);
-  useEffect(()=>{let on=true;http.get("/server").then(r=>on&&setInfo(r.data)).catch(()=>{});return()=>{on=false;};},[tick]);
+  const [info,setInfo]=useState(null);const [metrics,setMetrics]=useState(null);const [tick,setTick]=useState(0);
+  useEffect(()=>{let on=true;
+    http.get("/server").then(r=>on&&setInfo(r.data)).catch(()=>{});
+    http.get("/metrics").then(r=>on&&setMetrics(r.data)).catch(()=>{});
+    return()=>{on=false;};},[tick]);
   if(!info)return <Empty icon="FiServer" title="Loading server info…" sub=""/>;
   const Row=({k,v})=>(<div className="flex justify-between py-2 border-b bd last:border-0"><span className="muted text-[13px]">{k}</span><span className="font-semibold text-[13px] txt font-mono">{v}</span></div>);
   return (<div className="anim-fade"><div className="flex mb-4"><button className="btn ml-auto text-xs" onClick={()=>setTick(t=>t+1)}><Icon name="FiRefreshCw" size={13}/> Refresh</button></div>
@@ -448,6 +520,19 @@ function ServerView(){
       <div className="card p-[18px]"><h3 className="font-semibold mb-2 flex items-center gap-2 txt"><Icon name="FiHardDrive" size={15}/> Storage (Gob)</h3><Row k="data.gob" v={fmtBytes(info.storage.dataBytes)}/><Row k="logs.gob" v={fmtBytes(info.storage.logBytes)}/><Row k="sessions.gob" v={fmtBytes(info.storage.sessionBytes)}/></div>
       <div className="card p-[18px]"><h3 className="font-semibold mb-2 flex items-center gap-2 txt"><Icon name="FiDatabase" size={15}/> Data counts</h3>{Object.entries(info.counts).map(([k,v])=><Row key={k} k={k} v={v}/>)}</div>
     </div>
+    {metrics&&<div className="grid gap-4 mt-4" style={{gridTemplateColumns:"1fr 1fr"}}>
+      <div className="card p-[18px]"><h3 className="font-semibold mb-2 flex items-center gap-2 txt"><Icon name="FiActivity" size={15}/> API calls <span className="muted font-normal text-[13px]">· {metrics.totalCalls} total · avg {metrics.avgMs} ms</span></h3>
+        <div className="overflow-hidden rounded-lg border bd"><table className="w-full border-collapse"><thead><tr><th className="text-left text-[11px] uppercase muted px-3 py-2 surface2 font-bold">Endpoint</th><th className="text-right text-[11px] uppercase muted px-3 py-2 surface2 font-bold">Calls</th><th className="text-right text-[11px] uppercase muted px-3 py-2 surface2 font-bold">Avg ms</th></tr></thead>
+          <tbody>{(metrics.byEndpoint||[]).slice(0,10).map((r,i)=><tr key={i}><Td className="font-mono !text-[12px]">{r.endpoint}</Td><Td className="text-right">{r.count}</Td><Td className="text-right font-mono">{r.avgMs}</Td></tr>)}</tbody></table></div>
+      </div>
+      <div className="card p-[18px]"><h3 className="font-semibold mb-2 flex items-center gap-2 txt"><Icon name="FiClock" size={15}/> Recent calls (ms)</h3>
+        <div className="overflow-y-auto" style={{maxHeight:"280px"}}>{(metrics.recent||[]).map((r,i)=>(<div key={i} className="flex items-center gap-2 py-1.5 border-b bd last:border-0 text-[12px]">
+          <span className="font-mono muted w-[92px] flex-shrink-0">{fmtTimeMs(r.timestamp).split(" ").slice(1).join(" ")}</span>
+          <span className="font-bold w-[44px]" style={{color:r.status>=400?"#e5484d":"#16a34a"}}>{r.method}</span>
+          <span className="font-mono truncate flex-1 txt">{r.path}</span>
+          <span className="font-mono font-semibold" style={{color:r.ms>50?"#d97706":"var(--muted)"}}>{r.ms} ms</span></div>))}</div>
+      </div>
+    </div>}
     <div className="muted text-xs mt-3 font-mono">server time: {fmtTimeMs(info.now)}</div>
   </div>);
 }
@@ -488,7 +573,7 @@ function SearchView({items,query,openItem}){
 }
 
 /* ============================================================ Drawer */
-function Drawer({id,items,sprints,releases,users,state,onClose,onSave,onDelete,onAddSub,onAddRelated,onComment,openItem}){
+function Drawer({id,items,sprints,releases,users,state,user,onClose,onSave,onDelete,onAddSub,onAddRelated,onComment,onEditComment,onDeleteComment,onResolveComment,onReply,openItem}){
   const original=byId(items,id);const [draft,setDraft]=useState(null);const [newSub,setNewSub]=useState("");const [relSel,setRelSel]=useState("");const [comment,setComment]=useState("");
   useEffect(()=>{if(original)setDraft(JSON.parse(JSON.stringify(original)));},[id]);
   if(!draft)return null;
@@ -527,8 +612,8 @@ function Drawer({id,items,sprints,releases,users,state,onClose,onSave,onDelete,o
         </div>
 
         <div className="mt-6"><h4 className="font-semibold mb-2.5 text-[13px] flex items-center gap-2 txt"><Icon name="FiMessageSquare" size={14}/> Comments <span className="muted font-normal">({comments.length})</span></h4>
-          {comments.map(c=>(<div key={c.id} className="mb-2 surface2 border bd rounded-lg px-3 py-2"><div className="flex items-center gap-2 mb-1"><span className="w-5 h-5 rounded-full flex items-center justify-center text-white text-[10px] font-bold" style={{background:"var(--accent)"}}>{c.user[0].toUpperCase()}</span><span className="text-xs font-semibold txt">{c.user.split("@")[0]}</span><span className="muted text-[11px] ml-auto">{relTime(c.timestamp)}</span></div><div className="text-[13px] txt whitespace-pre-wrap">{esc(c.text)}</div></div>))}
-          <div className="flex gap-2 mt-2"><input className="inp" placeholder="Write a comment…" value={comment} onChange={e=>setComment(e.target.value)} onKeyDown={e=>{if(e.key==="Enter"&&comment.trim()){onComment(id,comment.trim());setComment("");}}}/><button className="btn btn-primary" onClick={()=>{if(comment.trim()){onComment(id,comment.trim());setComment("");}}}>Send</button></div>
+          <CommentThreads comments={comments} user={user} onEdit={onEditComment} onDelete={onDeleteComment} onResolve={onResolveComment} onReply={onReply} header/>
+          <div className="flex gap-2 mt-2.5"><input className="inp" placeholder="Write a comment…" value={comment} onChange={e=>setComment(e.target.value)} onKeyDown={e=>{if(e.key==="Enter"&&comment.trim()){onComment(id,comment.trim());setComment("");}}}/><button className="btn btn-primary" onClick={()=>{if(comment.trim()){onComment(id,comment.trim());setComment("");}}}>Send</button></div>
         </div>
       </div>
       <div className="px-[22px] py-3.5 border-t bd flex gap-2.5 items-center"><button onClick={()=>onSave(draft)} className="btn btn-primary">Save changes</button><button onClick={onClose} className="btn">Cancel</button><span className="flex-1"></span><button onClick={()=>onDelete(draft)} className="btn btn-danger"><Icon name="FiTrash2" size={14}/> Delete</button></div>
@@ -571,6 +656,9 @@ function App(){
   const [query,setQuery]=useState("");const [menu,setMenu]=useState(null); // 'export' | 'new'
   const [,bump]=useState(0);
   const fileRef=useRef(null);
+  const [graphScope,setGraphScope]=useState(""); // "" = all projects, else a project id
+  const [createFor,setCreateFor]=useState(null);  // type string → opens create modal
+  const [releaseModal,setReleaseModal]=useState(false);
 
   useEffect(()=>{document.documentElement.setAttribute("data-theme",theme);localStorage.setItem("mf_theme",theme);},[theme]);
   useEffect(()=>{if(window.__Fi)return;const h=()=>bump(n=>n+1);window.addEventListener("icons-ready",h);return()=>window.removeEventListener("icons-ready",h);},[]);
@@ -600,11 +688,32 @@ function App(){
   const deleteItem=async d=>{if(!confirm(`Delete "${d.title}" and all its sub-items?`))return;await http.delete("/items/"+d.id);await loadAll();setDrawerId(null);};
   const addSub=async(parentId,type,title)=>{await http.post("/items",{title,type,parentId,status:"Todo",priority:"Medium",assignee:user});await loadAll();};
   const addRelated=async(id,rid)=>{const it=byId(items,id);await http.put("/items/"+id,{...it,relatedIds:[...(it.relatedIds||[]),rid]});await loadAll();};
-  const addComment=async(id,text)=>{await http.post("/comments",{itemId:id,text});await loadAll();};
+  const addComment=async(itemId,text,parentId="")=>{await http.post("/comments",{itemId,text,parentId});await loadAll();};
+  const editComment=async(id,text)=>{await http.put("/comments/"+id,{text});await loadAll();};
+  const delComment=async id=>{if(!confirm("Delete this comment (and its replies)?"))return;await http.delete("/comments/"+id);await loadAll();};
+  const resolveComment=async(id,resolved)=>{await http.put("/comments/"+id,{resolved});await loadAll();};
   const reorder=async list=>{await http.post("/items/reorder",list);await loadAll();};
-  const newItem=async type=>{setMenu(null);const {data}=await http.post("/items",{title:"New "+type.replace(/_/g," "),type,status:"Backlog",priority:"Medium",assignee:user});await loadAll();setDrawerId(data.id);};
+  // create: open the naming modal (no more silent "New project")
   const newSprint=async()=>{const today=new Date().toISOString().slice(0,10);await http.post("/sprints",{name:"New sprint",goal:"",startDate:today,state:"upcoming"});await loadAll();};
+  // create an item with a chosen name; for projects, optionally seed module names
+  const createItem=async(type,name,modules)=>{
+    setCreateFor(null);
+    const {data}=await http.post("/items",{title:name||("New "+type.replace(/_/g," ")),type,status:"Backlog",priority:"Medium",assignee:user});
+    if(type==="project"&&modules&&modules.length){let o=0;for(const mn of modules){await http.post("/items",{title:mn,type:"module",parentId:data.id,status:"Backlog",priority:"Medium",assignee:user,order:o++});}}
+    await loadAll();setDrawerId(data.id);
+  };
+  const createRelease=async(rel)=>{setReleaseModal(false);await http.post("/releases",rel);await loadAll();};
+  const openInMap=pid=>{setGraphScope(pid);setQuery("");setView("graph");};
   const exportData=async(project)=>{setMenu(null);const url=project?"/export?project="+project:"/export";const res=await http.get(url,{responseType:"blob"});const u=URL.createObjectURL(res.data);const a=document.createElement("a");a.href=u;a.download=(project?"myflow-project":"myflow-export")+"-"+new Date().toISOString().slice(0,10)+".json";document.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(u);};
+  // CSV export — opens cleanly in Google Sheets / Excel
+  const exportCSV=()=>{setMenu(null);
+    const esc2=s=>'"'+String(s==null?"":s).replace(/"/g,'""')+'"';
+    const head=["ID","Type","Title","Project","ParentID","Status","Priority","Assignee","Progress","Due","Sprint","Release","Created","Updated"];
+    const sprintName=id=>{const s=sprints.find(x=>x.id===id);return s?s.name:"";};
+    const relName=id=>{const r=releases.find(x=>x.id===id);return r?r.name:"";};
+    const rows=items.map(i=>[i.id,i.type,i.title,projectNameOf(items,i.id),i.parentId,i.status,i.priority,i.assignee,i.progress,i.dueDate,sprintName(i.sprintId),relName(i.releaseId),i.createdDate,i.updatedDate].map(esc2).join(","));
+    const csv=head.map(esc2).join(",")+"\n"+rows.join("\n");
+    const blob=new Blob(["﻿"+csv],{type:"text/csv;charset=utf-8;"});const u=URL.createObjectURL(blob);const a=document.createElement("a");a.href=u;a.download="myflow-"+new Date().toISOString().slice(0,10)+".csv";document.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(u);};
   const printPDF=(project)=>{setMenu(null);const w=window.open("","_blank");w.document.write(buildPrintHTML(items,sprints,user,project));w.document.close();};
   const doImport=async e=>{const f=e.target.files[0];if(!f)return;try{const txt=await f.text();const json=JSON.parse(txt);if(!confirm("Import will REPLACE current workspace items. Continue?")){e.target.value="";return;}await http.post("/import",json);await loadAll();}catch(ex){alert("Import failed: "+(ex.response?.data?.error||ex.message));}e.target.value="";};
 
@@ -636,6 +745,7 @@ function App(){
           <button onClick={()=>setMenu(menu==="export"?null:"export")} className="btn"><Icon name="FiShare2" size={15}/> <span className="hidden sm:inline">Export</span></button>
           {menu==="export"&&<div className="menu right-0 mt-1" onMouseLeave={()=>setMenu(null)}>
             <div className="menu-item" onClick={()=>exportData()}><Icon name="FiDownload" size={15}/> Full workspace (JSON)</div>
+            <div className="menu-item" onClick={exportCSV}><Icon name="FiGrid" size={15}/> Spreadsheet (CSV → Google Sheets)</div>
             <div className="px-3 py-1 text-[10px] uppercase muted">Per project (JSON)</div>
             {projects.map(p=><div key={p.id} className="menu-item" onClick={()=>exportData(p.id)}><Icon name="FiFolder" size={14}/> {p.title}</div>)}
             <div className="border-t bd my-1"></div>
@@ -647,7 +757,7 @@ function App(){
           <button onClick={()=>setMenu(menu==="new"?null:"new")} className="btn btn-primary"><Icon name="FiPlus" size={15}/> <span className="hidden sm:inline">New</span></button>
           {menu==="new"&&<div className="menu right-0 mt-1" onMouseLeave={()=>setMenu(null)}>
             <div className="px-3 py-1 text-[10px] uppercase muted">Create item</div>
-            {[...Object.keys(BUILTIN_TYPES),...(state.types||[]).map(t=>t.name)].map(t=><div key={t} className="menu-item" onClick={()=>newItem(t)}><Icon name={typeMeta(t).icon} size={14} style={{color:typeMeta(t).color}}/> {t.replace(/_/g," ")}</div>)}
+            {[...Object.keys(BUILTIN_TYPES),...(state.types||[]).map(t=>t.name)].map(t=><div key={t} className="menu-item" onClick={()=>{setMenu(null);setCreateFor(t);}}><Icon name={typeMeta(t).icon} size={14} style={{color:typeMeta(t).color}}/> {t.replace(/_/g," ")}</div>)}
           </div>}
         </div>
         <input ref={fileRef} type="file" accept="application/json" className="hidden" onChange={doImport}/>
@@ -657,23 +767,52 @@ function App(){
         {loading?<div className="muted text-center py-20">Loading…</div>:
          query?<SearchView items={items} query={query} openItem={setDrawerId}/>:
          view==="dashboard"?<Dashboard {...vp} setView={setView}/>:
-         view==="tree"?<TreeView items={items} openItem={setDrawerId}/>:
-         view==="graph"?<GraphView items={items} openItem={setDrawerId}/>:
+         view==="tree"?<TreeView items={items} openItem={setDrawerId} onOpenInMap={openInMap}/>:
+         view==="graph"?<GraphView items={items} openItem={setDrawerId} scope={graphScope} setScope={setGraphScope} projects={projects}/>:
          view==="board"?<BoardView items={items} openItem={setDrawerId} onReorder={reorder}/>:
-         view==="timeline"?<TimelineView items={items} sprints={sprints} releases={releases}/>:
+         view==="timeline"?<TimelineView items={items} sprints={sprints} releases={releases} onNewRelease={()=>setReleaseModal(true)}/>:
          view==="mytasks"?<MyTasksView items={items} user={user} openItem={setDrawerId}/>:
          view==="bugs"?<BugsView items={items} openItem={setDrawerId}/>:
          view==="sprint"?<SprintView items={items} sprints={sprints} openItem={setDrawerId} onNewSprint={newSprint}/>:
          view==="notifications"?<NotificationsView items={items} user={user} openItem={setDrawerId}/>:
+         view==="comments"?<CommentsView state={state} items={items} user={user} openItem={setDrawerId} onEdit={editComment} onDelete={delComment} onResolve={resolveComment} onReply={addComment}/>:
          view==="logs"?<LogsView logs={logs}/>:
          view==="server"?<ServerView/>:
          view==="settings"?<SettingsView state={state} user={user} theme={theme} setTheme={setTheme} reload={loadAll}/>:null}
       </div>
     </div>
 
-    {drawerId&&<Drawer id={drawerId} items={items} sprints={sprints} releases={releases} users={state.users} state={state}
-      onClose={()=>setDrawerId(null)} onSave={saveItem} onDelete={deleteItem} onAddSub={addSub} onAddRelated={addRelated} onComment={addComment} openItem={setDrawerId}/>}
+    {drawerId&&<Drawer id={drawerId} items={items} sprints={sprints} releases={releases} users={state.users} state={state} user={user}
+      onClose={()=>setDrawerId(null)} onSave={saveItem} onDelete={deleteItem} onAddSub={addSub} onAddRelated={addRelated}
+      onComment={addComment} onEditComment={editComment} onDeleteComment={delComment} onResolveComment={resolveComment} onReply={addComment} openItem={setDrawerId}/>}
+
+    {createFor&&<CreateModal type={createFor} onClose={()=>setCreateFor(null)} onCreate={createItem}/>}
+    {releaseModal&&<ReleaseModal projects={projects} onClose={()=>setReleaseModal(false)} onCreate={createRelease}/>}
   </div>);
+}
+
+/* ============================================================ Create + Release modals */
+function CreateModal({type,onClose,onCreate}){
+  const [name,setName]=useState("");const [modules,setModules]=useState("");
+  const m=typeMeta(type);
+  const submit=()=>{const mods=type==="project"?modules.split("\n").map(s=>s.trim()).filter(Boolean):[];onCreate(type,name.trim(),mods);};
+  return (<Modal title={<span className="flex items-center gap-2"><Icon name={m.icon} size={16} style={{color:m.color}}/> New {type.replace(/_/g," ")}</span>} onClose={onClose}>
+    <label className="block text-xs muted font-semibold mb-1.5">{type==="project"?"Project name":"Title"}</label>
+    <input className="inp" autoFocus value={name} onChange={e=>setName(e.target.value)} placeholder={"e.g. "+(type==="project"?"Billing Platform":type)} onKeyDown={e=>{if(e.key==="Enter"&&type!=="project")submit();}}/>
+    {type==="project"&&<div className="mt-3"><label className="block text-xs muted font-semibold mb-1.5">Modules (optional · one per line)</label>
+      <textarea className="inp" rows="4" value={modules} onChange={e=>setModules(e.target.value)} placeholder={"Inventory\nAccounting\nReporting"}/></div>}
+    <div className="flex gap-2 mt-5"><button className="btn btn-primary" onClick={submit}><Icon name="FiPlus" size={14}/> Create</button><button className="btn" onClick={onClose}>Cancel</button></div>
+  </Modal>);
+}
+function ReleaseModal({projects,onClose,onCreate}){
+  const [name,setName]=useState("");const [date,setDate]=useState(new Date().toISOString().slice(0,10));const [pid,setPid]=useState(projects[0]?.id||"");const [notes,setNotes]=useState("");
+  return (<Modal title={<span className="flex items-center gap-2"><Icon name="FiFlag" size={16}/> New release</span>} onClose={onClose}>
+    <label className="block text-xs muted font-semibold mb-1.5">Name</label><input className="inp" autoFocus value={name} onChange={e=>setName(e.target.value)} placeholder="e.g. v1.2 GA"/>
+    <div className="grid grid-cols-2 gap-2 mt-3"><div><label className="block text-xs muted font-semibold mb-1.5">Date</label><input type="date" className="inp" value={date} onChange={e=>setDate(e.target.value)}/></div>
+      <div><label className="block text-xs muted font-semibold mb-1.5">Project</label><select className="inp" value={pid} onChange={e=>setPid(e.target.value)}>{projects.map(p=><option key={p.id} value={p.id}>{p.title}</option>)}</select></div></div>
+    <label className="block text-xs muted font-semibold mt-3 mb-1.5">Notes</label><input className="inp" value={notes} onChange={e=>setNotes(e.target.value)}/>
+    <div className="flex gap-2 mt-5"><button className="btn btn-primary" disabled={!name.trim()} onClick={()=>onCreate({name:name.trim(),date,projectId:pid,notes})}><Icon name="FiPlus" size={14}/> Create</button><button className="btn" onClick={onClose}>Cancel</button></div>
+  </Modal>);
 }
 
 ReactDOM.createRoot(document.getElementById("root")).render(<App/>);

@@ -104,13 +104,17 @@ type ItemType struct {
 	Icon  string `json:"icon"`
 }
 
-// Comment is a lightweight text note on an item.
+// Comment is a lightweight text note on an item. ParentID (optional) makes it
+// a reply to another comment; Resolved marks a thread as handled.
 type Comment struct {
 	ID        string `json:"id"`
 	ItemID    string `json:"itemId"`
+	ParentID  string `json:"parentId"`
 	User      string `json:"user"`
 	Text      string `json:"text"`
 	Timestamp string `json:"timestamp"`
+	EditedAt  string `json:"editedAt"`
+	Resolved  bool   `json:"resolved"`
 }
 
 // State is the whole persisted document.
@@ -352,7 +356,107 @@ func (s *Sessions) count() int {
 type Server struct {
 	store    *Store
 	sessions *Sessions
+	metrics  *APIMetrics
 }
+
+// ---------------------------------------------------------------------------
+// API metrics — counts every /api request and its latency (ms), so the UI can
+// show "how many times an endpoint was called and how long it took".
+// ---------------------------------------------------------------------------
+
+type apiCall struct {
+	Timestamp string  `json:"timestamp"`
+	Method    string  `json:"method"`
+	Path      string  `json:"path"`
+	Status    int     `json:"status"`
+	Ms        float64 `json:"ms"`
+}
+
+type pathStat struct {
+	Count   int     `json:"count"`
+	TotalMs float64 `json:"totalMs"`
+}
+
+type APIMetrics struct {
+	mu        sync.Mutex
+	total     int
+	totalMs   float64
+	byPath    map[string]*pathStat // keyed "METHOD /path"
+	recent    []apiCall            // ring buffer of the last N calls
+	maxRecent int
+}
+
+func NewAPIMetrics() *APIMetrics { return &APIMetrics{byPath: map[string]*pathStat{}, maxRecent: 60} }
+
+func (m *APIMetrics) recordPattern(method, pattern, path string, status int, ms float64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.total++
+	m.totalMs += ms
+	key := method + " " + pattern
+	ps := m.byPath[key]
+	if ps == nil {
+		ps = &pathStat{}
+		m.byPath[key] = ps
+	}
+	ps.Count++
+	ps.TotalMs += ms
+	m.recent = append(m.recent, apiCall{Timestamp: time.Now().Format(time.RFC3339Nano), Method: method, Path: path, Status: status, Ms: ms})
+	if len(m.recent) > m.maxRecent {
+		m.recent = m.recent[len(m.recent)-m.maxRecent:]
+	}
+}
+
+// middleware times each request (skips the static index route).
+func (m *APIMetrics) middleware(c *fiber.Ctx) error {
+	if len(c.Path()) < 4 || c.Path()[:4] != "/api" {
+		return c.Next()
+	}
+	t0 := time.Now()
+	err := c.Next()
+	ms := float64(time.Since(t0).Microseconds()) / 1000.0
+	// aggregate by the route pattern (e.g. /api/items/:id) so per-id calls
+	// don't fragment the stats; the recent list keeps the concrete path.
+	pattern := c.Path()
+	if c.Route() != nil && c.Route().Path != "" {
+		pattern = c.Route().Path
+	}
+	m.recordPattern(c.Method(), pattern, c.Path(), c.Response().StatusCode(), ms)
+	return err
+}
+
+func (m *APIMetrics) snapshot() fiber.Map {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	type row struct {
+		Endpoint string  `json:"endpoint"`
+		Count    int     `json:"count"`
+		AvgMs    float64 `json:"avgMs"`
+	}
+	rows := make([]row, 0, len(m.byPath))
+	for k, v := range m.byPath {
+		rows = append(rows, row{Endpoint: k, Count: v.Count, AvgMs: round2(v.TotalMs / float64(v.Count))})
+	}
+	sort.Slice(rows, func(i, j int) bool { return rows[i].Count > rows[j].Count })
+	rec := make([]apiCall, len(m.recent))
+	copy(rec, m.recent)
+	for i := range rec {
+		rec[i].Ms = round2(rec[i].Ms)
+	}
+	avg := 0.0
+	if m.total > 0 {
+		avg = round2(m.totalMs / float64(m.total))
+	}
+	// newest first
+	for i, j := 0, len(rec)-1; i < j; i, j = i+1, j-1 {
+		rec[i], rec[j] = rec[j], rec[i]
+	}
+	return fiber.Map{"totalCalls": m.total, "avgMs": avg, "byEndpoint": rows, "recent": rec}
+}
+
+func round2(f float64) float64 { return float64(int(f*100+0.5)) / 100 }
+
+func (sv *Server) handleMetrics(c *fiber.Ctx) error { return c.JSON(sv.metrics.snapshot()) }
 
 func (sv *Server) authRequired(c *fiber.Ctx) error {
 	tok := ""
@@ -548,12 +652,74 @@ func (sv *Server) createComment(c *fiber.Ctx) error {
 	in.ID = newID()
 	in.User = currentUser(c)
 	in.Timestamp = time.Now().Format(time.RFC3339Nano)
+	in.Resolved = false
+	in.EditedAt = ""
 	sv.store.mu.Lock()
 	sv.store.state.Comments = append(sv.store.state.Comments, in)
-	sv.store.addLogLocked(in.User, "comment", "item", in.ItemID, "", "Commented")
+	verb := "Commented"
+	if in.ParentID != "" {
+		verb = "Replied"
+	}
+	sv.store.addLogLocked(in.User, "comment", "item", in.ItemID, "", verb)
 	sv.store.persistLocked()
 	sv.store.mu.Unlock()
 	return c.JSON(in)
+}
+
+// updateComment edits text and/or toggles the resolved flag.
+func (sv *Server) updateComment(c *fiber.Ctx) error {
+	id := c.Params("id")
+	var in struct {
+		Text     *string `json:"text"`
+		Resolved *bool   `json:"resolved"`
+	}
+	if err := c.BodyParser(&in); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "bad request"})
+	}
+	sv.store.mu.Lock()
+	defer sv.store.mu.Unlock()
+	for i := range sv.store.state.Comments {
+		if sv.store.state.Comments[i].ID == id {
+			cm := &sv.store.state.Comments[i]
+			detail := "Edited comment"
+			if in.Text != nil {
+				cm.Text = *in.Text
+				cm.EditedAt = time.Now().Format(time.RFC3339Nano)
+			}
+			if in.Resolved != nil {
+				cm.Resolved = *in.Resolved
+				if *in.Resolved {
+					detail = "Resolved thread"
+				} else {
+					detail = "Reopened thread"
+				}
+			}
+			sv.store.addLogLocked(currentUser(c), "comment", "item", cm.ItemID, "", detail)
+			sv.store.persistLocked()
+			return c.JSON(cm)
+		}
+	}
+	return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "not found"})
+}
+
+// deleteComment removes a comment and any replies to it.
+func (sv *Server) deleteComment(c *fiber.Ctx) error {
+	id := c.Params("id")
+	sv.store.mu.Lock()
+	defer sv.store.mu.Unlock()
+	var itemID string
+	kept := sv.store.state.Comments[:0]
+	for _, cm := range sv.store.state.Comments {
+		if cm.ID == id || cm.ParentID == id {
+			itemID = cm.ItemID
+			continue
+		}
+		kept = append(kept, cm)
+	}
+	sv.store.state.Comments = kept
+	sv.store.addLogLocked(currentUser(c), "comment", "item", itemID, "", "Deleted comment")
+	sv.store.persistLocked()
+	return c.JSON(fiber.Map{"ok": true})
 }
 
 // ---- Items ----
@@ -1010,10 +1176,11 @@ func main() {
 	if v := os.Getenv("PORT"); v != "" {
 		addr = ":" + v
 	}
-	sv := &Server{store: NewStore(), sessions: NewSessions()}
+	sv := &Server{store: NewStore(), sessions: NewSessions(), metrics: NewAPIMetrics()}
 
 	app := fiber.New(fiber.Config{AppName: "myFlow", DisableStartupMessage: true, BodyLimit: 32 * 1024 * 1024})
 	app.Use(recover.New())
+	app.Use(sv.metrics.middleware) // time + count every /api call
 
 	api := app.Group("/api")
 	api.Post("/login", sv.handleLogin)
@@ -1024,12 +1191,15 @@ func main() {
 	auth.Get("/state", sv.handleState)
 	auth.Get("/logs", sv.handleLogs)
 	auth.Get("/server", sv.handleServerInfo)
+	auth.Get("/metrics", sv.handleMetrics)
 	auth.Get("/export", sv.handleExport)
 	auth.Post("/import", sv.handleImport)
 	auth.Get("/users", sv.handleUsers)
 	auth.Post("/users", sv.createUser)
 	auth.Post("/types", sv.createType)
 	auth.Post("/comments", sv.createComment)
+	auth.Put("/comments/:id", sv.updateComment)
+	auth.Delete("/comments/:id", sv.deleteComment)
 	auth.Post("/items", sv.createItem)
 	auth.Post("/items/reorder", sv.reorderItems)
 	auth.Put("/items/:id", sv.updateItem)
