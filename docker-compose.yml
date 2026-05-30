@@ -1,0 +1,86 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: myflow-postgres
+    environment:
+      POSTGRES_USER: myflow
+      POSTGRES_PASSWORD: myflow
+      POSTGRES_DB: myflow
+    ports:
+      # 5433 on host avoids conflict with local Homebrew/system Postgres on 5432
+      - "5433:5432"
+    volumes:
+      - myflow_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U myflow -d myflow"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+    networks:
+      - myflow
+
+  pgadmin:
+    image: dpage/pgadmin4:8
+    container_name: myflow-pgadmin
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@gmail.com
+      PGADMIN_DEFAULT_PASSWORD: admin@123
+      PGADMIN_CONFIG_SERVER_MODE: "False"
+      PGADMIN_CONFIG_MASTER_PASSWORD_REQUIRED: "False"
+    ports:
+      - "5050:80"
+    volumes:
+      - myflow_pgadmin_data:/var/lib/pgadmin
+      - ./config/pgadmin/servers.json:/pgadmin4/servers.json:ro
+      - ./config/pgadmin/pgpass:/pgpass:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - myflow
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: myflow-backend
+    environment:
+      MYFLOW_CONFIG_PATH: config/config.docker.yaml
+      MYFLOW_DATABASE_URL: postgres://myflow:myflow@postgres:5432/myflow?sslmode=disable
+      MYFLOW_SERVER_HOST: "0.0.0.0"
+      MYFLOW_SERVER_PORT: "8080"
+      MYFLOW_CORS_ORIGINS: http://localhost:3000,http://127.0.0.1:3000,http://localhost,http://127.0.0.1,http://frontend
+    ports:
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    networks:
+      - myflow
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: myflow-frontend
+    ports:
+      - "3000:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - myflow
+
+networks:
+  myflow:
+    driver: bridge
+
+volumes:
+  myflow_pg_data:
+  myflow_pgadmin_data:

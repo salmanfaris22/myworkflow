@@ -1,0 +1,28 @@
+# Copy to config/config.yaml and override secrets via .env (see .env.example)
+
+app:
+  name: myFlow
+  version: "2.1"
+
+server:
+  host: "0.0.0.0"
+  port: 8080
+  static_dir: "../frontend/dist"
+  body_limit_mb: 32
+
+database:
+  url: "postgres://USER:PASSWORD@localhost:5432/myflow?sslmode=disable"
+  max_conns: 32
+  min_conns: 4
+
+auth:
+  session_ttl_hours: 168
+  default_admin_email: "admin@gmail.com"
+  default_admin_password: "CHANGE_ME"
+
+cors:
+  allowed_origins:
+    - "*"
+    - "http://localhost:5173"
+    - "https://p309r7gr-5173.inc1.devtunnels.ms"
+    - "*.devtunnels.ms"

@@ -1,0 +1,8 @@
+app:
+  name: myFlow
+  version: "2.1"
+
+dev:
+  port: 5173
+  api_url: https://p309r7gr-8080.inc1.devtunnels.ms
+  api_base: /api

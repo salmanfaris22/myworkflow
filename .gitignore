@@ -1,0 +1,14 @@
+bin/
+*.gob
+logs/
+backend/logs/
+uploads/
+backend/uploads/
+.env
+.env.local
+backend/.env
+frontend/.env.local
+node_modules/
+frontend/dist/
+.DS_Store
+.claude/

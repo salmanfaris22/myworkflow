@@ -1,0 +1,14 @@
+{
+  "Servers": {
+    "1": {
+      "Name": "myFlow",
+      "Group": "Servers",
+      "Host": "postgres",
+      "Port": 5432,
+      "MaintenanceDB": "myflow",
+      "Username": "myflow",
+      "SSLMode": "prefer",
+      "PassFile": "/pgpass"
+    }
+  }
+}
